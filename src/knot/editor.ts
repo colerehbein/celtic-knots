@@ -3,6 +3,7 @@ import {
   MIN_CANVAS_HEIGHT,
   MIN_CANVAS_WIDTH,
   OUTPUT_OFFSET,
+  type KnotNode,
   type KnotSettings,
 } from './types';
 import { renderGrid } from './render';
@@ -67,6 +68,25 @@ export const SIZE_PRESETS: readonly SizePreset[] = [
 const DRAG_THRESHOLD = 4;
 
 /**
+ * DOM id of the visually-hidden live region that receives the editor's
+ * announcements (cursor moves, selections, cuts). Looked up lazily and
+ * tolerated as absent: the editor is also constructed in tests with no DOM,
+ * and a missing region must degrade to silence rather than a crash.
+ */
+const LIVE_REGION_ID = 'a11y-live';
+
+/** Keys that move the keyboard cursor, mapped to their lattice delta. */
+const ARROW_DELTAS: Readonly<Record<string, { dRow: number; dColumn: number }>> = {
+  ArrowUp: { dRow: -1, dColumn: 0 },
+  ArrowDown: { dRow: 1, dColumn: 0 },
+  ArrowLeft: { dRow: 0, dColumn: -1 },
+  ArrowRight: { dRow: 0, dColumn: 1 },
+};
+
+/** Keys that run the cursor through the engine's click state machine. */
+const ACTIVATE_KEYS: readonly string[] = ['Enter', ' '];
+
+/**
  * A Celtic knot generator + pattern editor bound to one canvas.
  *
  * The editor owns the canvas, the `KnotSettings` and the export plumbing; the
@@ -119,6 +139,17 @@ export class KnotEditor {
    * complete pattern instead of fighting the frames.
    */
   private revealFrame: number | null = null;
+
+  /**
+   * Keyboard cursor position on the control-node lattice, or null before the
+   * first arrow key. Editor-owned, never engine-owned: pointer hover and
+   * selection live in `engine.ui` and are completely untouched by keyboard
+   * navigation, so the two input methods cannot fight over one slot.
+   *
+   * The cursor is meaningless for an engine with no node lattice (side-state
+   * edits edges, not nodes), so it stays null there — see `onKeyDown`.
+   */
+  private cursor: KnotNode | null = null;
 
   constructor(canvas: HTMLCanvasElement, overrides: Partial<KnotSettings> = {}) {
     this.canvas = canvas;
@@ -240,6 +271,7 @@ export class KnotEditor {
     this.canvas.addEventListener('pointermove', (event) => this.onPointerMove(event));
     this.canvas.addEventListener('pointerup', (event) => this.onPointerUp(event));
     this.canvas.addEventListener('pointercancel', () => this.onPointerCancel());
+    this.canvas.addEventListener('keydown', (event) => this.onKeyDown(event));
   }
 
   private pageToCanvas(pageX: number, pageY: number): { x: number; y: number } {
